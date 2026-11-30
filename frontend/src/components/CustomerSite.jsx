@@ -14,9 +14,289 @@ import {
   Award,
   Users,
   ChevronRight,
+  ChevronLeft,
+  Quote,
   Send,
   X
 } from 'lucide-react';
+
+// --- PREMIUM AUTOMATICALLY MOVING FEEDBACK CAROUSEL ---
+function ReviewCarousel({ reviews }) {
+  const publishedReviews = useMemo(() => {
+    return (reviews || []).filter(r => r && r.status === 'visible');
+  }, [reviews]);
+
+  const [visibleCards, setVisibleCards] = useState(() => (typeof window !== 'undefined' && window.innerWidth >= 768 ? 2 : 1));
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+
+  // Responsive cards per view (2 on desktop/tablet, 1 on mobile)
+  useEffect(() => {
+    const handleResize = () => {
+      setVisibleCards(window.innerWidth >= 768 ? 2 : 1);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Accessibility: Respect reduced motion
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setPrefersReducedMotion(mediaQuery.matches);
+    const handler = (e) => setPrefersReducedMotion(e.matches);
+    mediaQuery.addEventListener?.('change', handler);
+    return () => mediaQuery.removeEventListener?.('change', handler);
+  }, []);
+
+  const total = publishedReviews.length;
+
+  // We duplicate array for infinite looping (3 sets buffer: Set 0, Set 1, Set 2)
+  // We initialize in Set 1 at index = total
+  const [currentIndex, setCurrentIndex] = useState(total >= 2 ? total : 0);
+  const [isTransitioning, setIsTransitioning] = useState(true);
+
+  // Sync index if reviews change
+  useEffect(() => {
+    if (total >= 2) {
+      setCurrentIndex(total);
+      setIsTransitioning(true);
+    } else {
+      setCurrentIndex(0);
+    }
+  }, [total]);
+
+  // Re-enable CSS transitions after an instantaneous reset
+  useEffect(() => {
+    if (!isTransitioning) {
+      const frame = requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          setIsTransitioning(true);
+        });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [isTransitioning]);
+
+  const handleNext = () => {
+    if (total <= 1) return;
+    setIsTransitioning(true);
+    setCurrentIndex(prev => prev + 1);
+  };
+
+  const handlePrev = () => {
+    if (total <= 1) return;
+    setIsTransitioning(true);
+    setCurrentIndex(prev => prev - 1);
+  };
+
+  const handleTransitionEnd = () => {
+    if (total < 2) return;
+    if (currentIndex >= 2 * total) {
+      setIsTransitioning(false);
+      setCurrentIndex(currentIndex - total);
+    } else if (currentIndex < total) {
+      setIsTransitioning(false);
+      setCurrentIndex(currentIndex + total);
+    }
+  };
+
+  // Automatic moving feedback animation every 4.5 seconds
+  useEffect(() => {
+    if (isPaused || prefersReducedMotion || total <= 1) return;
+    const interval = setInterval(() => {
+      handleNext();
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [isPaused, prefersReducedMotion, total, currentIndex]);
+
+  // Touch & Swipe gesture support for mobile
+  const [touchStart, setTouchStart] = useState(null);
+  const [touchEnd, setTouchEnd] = useState(null);
+
+  const handleTouchStart = (e) => {
+    setTouchEnd(null);
+    setTouchStart(e.targetTouches[0].clientX);
+    setIsPaused(true);
+  };
+
+  const handleTouchMove = (e) => {
+    setTouchEnd(e.targetTouches[0].clientX);
+  };
+
+  const handleTouchEnd = () => {
+    setIsPaused(false);
+    if (!touchStart || !touchEnd) return;
+    const distance = touchStart - touchEnd;
+    const isLeftSwipe = distance > 50;
+    const isRightSwipe = distance < -50;
+    if (isLeftSwipe) {
+      handleNext();
+    } else if (isRightSwipe) {
+      handlePrev();
+    }
+    setTouchStart(null);
+    setTouchEnd(null);
+  };
+
+  // Pagination active dot calculation
+  const activeDot = total > 0 ? (((currentIndex - total) % total) + total) % total : 0;
+
+  const handleDotClick = (idx) => {
+    if (total <= 1) return;
+    setIsTransitioning(true);
+    setCurrentIndex(total + idx);
+  };
+
+  if (total === 0) {
+    return (
+      <div className="glass-panel p-8 rounded-2xl text-center text-zinc-500 border border-zinc-900/60">
+        <p className="text-sm">No customer reviews yet. Be the first to share your dining experience!</p>
+      </div>
+    );
+  }
+
+  if (total === 1) {
+    const review = publishedReviews[0];
+    return (
+      <div className="w-full">
+        <div className="glass-panel p-6 sm:p-7 rounded-2xl border border-zinc-800/80 bg-zinc-950/70 space-y-4">
+          <div className="flex items-start justify-between">
+            <div>
+              <h4 className="font-semibold text-white text-base font-serif tracking-wide">{review.customer_name}</h4>
+              <div className="flex items-center space-x-1.5 mt-1">
+                <CheckCircle size={12} className="text-gold" />
+                <span className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">Verified Diner</span>
+              </div>
+            </div>
+            <div className="flex items-center space-x-1 text-gold">
+              {[...Array(5)].map((_, i) => (
+                <Star 
+                  key={i} 
+                  size={14} 
+                  className={i < (Number(review.rating) || 5) ? "fill-gold text-gold" : "fill-zinc-800 text-zinc-700"} 
+                />
+              ))}
+            </div>
+          </div>
+          <p className="text-zinc-300 text-sm leading-relaxed font-light italic">
+            "{review.review_text}"
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const extendedList = [...publishedReviews, ...publishedReviews, ...publishedReviews];
+  const itemWidthPercent = 100 / visibleCards;
+  const translateX = -(currentIndex * itemWidthPercent);
+
+  return (
+    <div 
+      className="space-y-6 select-none"
+      onMouseEnter={() => setIsPaused(true)}
+      onMouseLeave={() => setIsPaused(false)}
+    >
+      {/* Carousel Track Viewport */}
+      <div 
+        className="overflow-hidden rounded-2xl cursor-grab active:cursor-grabbing"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <div 
+          className="flex items-stretch"
+          style={{
+            transform: `translateX(${translateX}%)`,
+            transition: isTransitioning ? 'transform 650ms cubic-bezier(0.25, 1, 0.5, 1)' : 'none'
+          }}
+          onTransitionEnd={handleTransitionEnd}
+        >
+          {extendedList.map((review, idx) => (
+            <div 
+              key={`${review.id}-${idx}`}
+              className="flex-shrink-0 px-2.5 sm:px-3"
+              style={{ width: `${itemWidthPercent}%` }}
+            >
+              <div className="glass-panel p-6 sm:p-7 rounded-2xl flex flex-col justify-between h-full min-h-[220px] sm:min-h-[240px] border border-zinc-800/80 bg-zinc-950/70 hover:border-gold/30 hover:shadow-[0_12px_32px_rgba(212,175,55,0.06)] transition-all duration-300 relative group">
+                {/* Decorative Subtle Gold Quote Icon */}
+                <div className="absolute top-5 right-6 text-gold/15 group-hover:text-gold/25 transition-colors pointer-events-none">
+                  <Quote size={32} />
+                </div>
+
+                {/* Top Section: Customer Name, Verified Diner badge, Star Rating */}
+                <div className="space-y-3 relative z-10">
+                  <div className="pr-8">
+                    <h4 className="font-semibold text-white text-base font-serif tracking-wide">{review.customer_name}</h4>
+                    <div className="flex items-center space-x-1.5 mt-1">
+                      <CheckCircle size={12} className="text-gold" />
+                      <span className="text-[10px] text-zinc-400 font-semibold uppercase tracking-wider">Verified Diner</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center space-x-1 text-gold">
+                    {[...Array(5)].map((_, i) => (
+                      <Star 
+                        key={i} 
+                        size={14} 
+                        className={i < (Number(review.rating) || 5) ? "fill-gold text-gold" : "fill-zinc-800 text-zinc-700"} 
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Feedback Description Text */}
+                <div className="mt-4 relative z-10 flex-1 flex items-center">
+                  <p className="text-zinc-300 text-xs sm:text-sm leading-relaxed font-light italic">
+                    "{review.review_text}"
+                  </p>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Carousel Controls (Previous, Next, and Pagination Dots) */}
+      <div className="flex items-center justify-between px-2 pt-1">
+        <div className="flex items-center space-x-2">
+          {publishedReviews.map((_, dotIdx) => (
+            <button
+              key={dotIdx}
+              type="button"
+              onClick={() => handleDotClick(dotIdx)}
+              aria-label={`Go to review ${dotIdx + 1}`}
+              className={`transition-all duration-300 rounded-full ${
+                activeDot === dotIdx 
+                  ? 'w-6 h-1.5 bg-gold shadow-[0_0_8px_rgba(212,175,55,0.6)]' 
+                  : 'w-1.5 h-1.5 bg-zinc-700 hover:bg-zinc-500'
+              }`}
+            />
+          ))}
+        </div>
+
+        <div className="flex items-center space-x-2">
+          <button
+            type="button"
+            onClick={handlePrev}
+            aria-label="Previous review"
+            className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-800 hover:border-gold/50 hover:bg-gold/10 text-zinc-400 hover:text-gold flex items-center justify-center transition active:scale-95"
+          >
+            <ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={handleNext}
+            aria-label="Next review"
+            className="w-8 h-8 rounded-full bg-zinc-900 border border-zinc-800 hover:border-gold/50 hover:bg-gold/10 text-zinc-400 hover:text-gold flex items-center justify-center transition active:scale-95"
+          >
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function CustomerSite({ 
   websiteSettings,
@@ -85,15 +365,19 @@ export default function CustomerSite({
     return { name: restaurantSettings.name, sub: 'Family Restaurant' };
   }, [restaurantSettings.name]);
 
+  // Restaurant location and destination link
+  const restaurantAddress = restaurantSettings.address || contactInfo.address || 'Beside KMR Hospital, NH-65, Nandigama';
+  const mapDestinationUrl = restaurantSettings.google_maps_link || contactInfo.google_maps_url || 'https://maps.app.goo.gl/81f9WrWjXGkT2Mth8';
+
   // Dynamic Google Maps embed URL
   const mapsEmbedUrl = useMemo(() => {
     const link = restaurantSettings.google_maps_link || contactInfo.google_maps_url;
     if (link && (link.includes('google.com/maps/embed') || link.includes('google.com/maps/embed/v1'))) {
       return link;
     }
-    const addressVal = restaurantSettings.address || contactInfo.address || 'Beside KMR Hospital, NH-65, Nandigama';
-    return `https://maps.google.com/maps?q=${encodeURIComponent(addressVal)}&t=&z=15&ie=UTF8&iwloc=&output=embed`;
-  }, [restaurantSettings.google_maps_link, contactInfo.google_maps_url, restaurantSettings.address, contactInfo.address]);
+    const query = `Mythri Family Restaurant, ${restaurantAddress}`;
+    return `https://maps.google.com/maps?q=${encodeURIComponent(query)}&t=&z=15&ie=UTF8&iwloc=&output=embed`;
+  }, [restaurantSettings.google_maps_link, contactInfo.google_maps_url, restaurantAddress]);
 
   // Format phone numbers for WA & calls
   const waNumber = useMemo(() => {
@@ -539,37 +823,11 @@ export default function CustomerSite({
             <div className="w-16 h-0.5 bg-gold mx-auto mt-4"></div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start">
             
-            {/* Reviews Cards List (2 cols) */}
-            <div className="lg:col-span-2 space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {reviews.filter(r => r.status === 'visible').slice(0, 6).map(review => (
-                  <div key={review.id} className="glass-panel p-6 rounded-2xl space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center space-x-3">
-                        <img 
-                          src={review.photo_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'} 
-                          className="w-10 h-10 rounded-full object-cover border border-zinc-800" 
-                          alt="" 
-                        />
-                        <div>
-                          <p className="font-semibold text-white text-sm">{review.customer_name}</p>
-                          <p className="text-[10px] text-zinc-500">Verified Diner</p>
-                        </div>
-                      </div>
-                      
-                      <div className="flex space-x-0.5 text-gold text-xs">
-                        {'★'.repeat(review.rating)}
-                      </div>
-                    </div>
-
-                    <p className="text-zinc-400 text-xs leading-relaxed font-light italic">
-                      "{review.review_text}"
-                    </p>
-                  </div>
-                ))}
-              </div>
+            {/* Automatically Moving Horizontal Review Carousel (2 cols) */}
+            <div className="lg:col-span-2">
+              <ReviewCarousel reviews={reviews} />
             </div>
 
             {/* Testimonial Form Writer (1 col) */}
@@ -738,58 +996,55 @@ export default function CustomerSite({
 
             </div>
 
-            {/* Embedded Google Maps Container */}
-            <div className="lg:col-span-7 rounded-[20px] overflow-hidden min-h-[350px] border border-zinc-800/80 bg-zinc-950 shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 hover:shadow-[0_20px_40px_rgba(212,175,55,0.06)] hover:scale-[1.01] hover:border-gold/20 relative group">
+            {/* Embedded Google Maps Container - Interactive Clickable Map Preview */}
+            <a 
+              href={mapDestinationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open Mythri Family Restaurant on Google Maps"
+              className="lg:col-span-7 rounded-[20px] overflow-hidden min-h-[380px] md:min-h-[420px] border border-zinc-800/80 bg-zinc-950 shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 hover:shadow-[0_20px_40px_rgba(212,175,55,0.12)] hover:scale-[1.008] hover:border-gold/30 relative group block cursor-pointer select-none"
+            >
+              {/* Interactive Google Maps Iframe */}
               <iframe 
                 src={mapsEmbedUrl} 
-                className="w-full h-full border-0 min-h-[350px] md:min-h-[400px] grayscale invert contrast-[1.15] opacity-[0.6] transition-opacity duration-300 group-hover:opacity-[0.7]"
+                className="w-full h-full border-0 min-h-[380px] md:min-h-[420px] opacity-80 group-hover:opacity-95 transition-opacity duration-300 pointer-events-none"
                 allowFullScreen="" 
                 loading="lazy" 
                 referrerPolicy="no-referrer-when-downgrade"
-                title="Google Maps"
+                title="Google Maps Location - Mythri Family Restaurant"
               ></iframe>
 
-              {/* Subtle Premium Dark Overlay */}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/45 pointer-events-none transition-all duration-300 group-hover:via-black/10"></div>
+              {/* Subtle Premium Dark Gradient Overlay */}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/40 pointer-events-none transition-all duration-300 group-hover:via-transparent group-hover:from-black/60"></div>
               
-              {/* Subtle Gold Ambient Inner Shadow Border */}
-              <div className="absolute inset-0 border border-gold/5 pointer-events-none rounded-[20px]"></div>
+              {/* Subtle Gold Ambient Inner Border */}
+              <div className="absolute inset-0 border border-gold/10 group-hover:border-gold/30 pointer-events-none rounded-[20px] transition-colors duration-300"></div>
 
               {/* Floating Information Badge */}
-              <div className="absolute top-4 left-4 right-4 md:right-auto md:max-w-xs p-4 rounded-xl bg-zinc-950/80 backdrop-blur-md border border-zinc-800/50 shadow-lg text-left select-none pointer-events-auto flex items-start space-x-3 transition-transform duration-300 hover:translate-y-[-2px]">
+              <div className="absolute top-4 left-4 right-4 md:right-auto md:max-w-xs p-4 rounded-xl bg-zinc-950/85 backdrop-blur-md border border-zinc-800/80 shadow-lg text-left pointer-events-none flex items-start space-x-3 transition-transform duration-300 group-hover:translate-y-[-2px] group-hover:border-gold/30">
                 <div className="w-8 h-8 rounded-lg bg-gold/10 border border-gold/20 flex items-center justify-center text-gold shrink-0 mt-0.5">
                   <MapPin size={15} />
                 </div>
                 <div className="space-y-1">
                   <h4 className="text-white text-xs font-bold font-serif uppercase tracking-wider">Restaurant Location</h4>
                   <p className="text-zinc-400 text-[10px] leading-normal font-light">
-                    {restaurantSettings.address || contactInfo.address || 'Beside KMR Hospital, NH-65, Nandigama'}
+                    {restaurantAddress}
                   </p>
-                  <a 
-                    href={restaurantSettings.google_maps_link || contactInfo.google_maps_url || 'https://maps.app.goo.gl/81f9WrWjXGkT2Mth8'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center space-x-1 text-[10px] text-gold font-bold hover:text-gold-light transition pt-1"
-                  >
+                  <span className="inline-flex items-center space-x-1 text-[10px] text-gold font-bold group-hover:text-gold-light transition pt-1">
                     <span>Open in Google Maps</span>
                     <ChevronRight size={10} className="mt-0.5" />
-                  </a>
+                  </span>
                 </div>
               </div>
 
               {/* Modern Premium Call-to-Action Button */}
-              <div className="absolute bottom-4 right-4 pointer-events-auto">
-                <a 
-                  href={restaurantSettings.google_maps_link || contactInfo.google_maps_url || 'https://maps.app.goo.gl/81f9WrWjXGkT2Mth8'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center space-x-2 px-4 py-2 bg-gold-gradient text-black font-bold uppercase rounded-full hover:opacity-90 active:scale-[0.98] transition-all duration-200 shadow-md text-[10px] tracking-wider"
-                >
+              <div className="absolute bottom-4 right-4 pointer-events-none">
+                <div className="inline-flex items-center space-x-2 px-4 py-2.5 bg-gold-gradient text-black font-bold uppercase rounded-full shadow-md text-[10px] tracking-wider group-hover:scale-105 group-hover:shadow-[0_0_20px_rgba(212,175,55,0.4)] transition-all duration-200">
                   <MapPin size={12} />
                   <span>Navigate</span>
-                </a>
+                </div>
               </div>
-            </div>
+            </a>
 
           </div>
 
